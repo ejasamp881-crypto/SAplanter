@@ -1,0 +1,74 @@
+name: Build Planter Base
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil SDK AML
+        run: |
+          git clone https://github.com/RusJJ/AndroidModLoader aml
+          git -C aml checkout 69451dcf99c00b25a666e40cebf990551bb6d145
+
+      - name: Tulis kode plugin
+        run: |
+          cat > aml/plugin.cpp <<'CPP'
+          #include <mod/amlmod.h>
+          #include <mod/logger.h>
+          #include <stdint.h>
+          #include <string>
+
+          MYMOD(net.sgs.planter, SGS Planter Base, 1.0, SugusHytam)
+
+          static FILE* logFile = NULL;
+          #define LOG(...) do { if(logFile) { fprintf(logFile, __VA_ARGS__); fputc('\n', logFile); fflush(logFile); } } while(0)
+
+          static bool (*InitOrig)() = NULL;
+          static bool Init()
+          {
+              bool r = InitOrig();
+              LOG("CPlantMgr::Initialise dipanggil, hasil %d", (int)r);
+              return r;
+          }
+          static void (*UpdateOrig)(const void*) = NULL;
+          static void Update(const void* pos)
+          {
+              static int n = 0;
+              if(n < 3) { ++n; LOG("CPlantMgr::Update jalan"); }
+              UpdateOrig(pos);
+          }
+          static void (*RenderOrig)() = NULL;
+          static void Render()
+          {
+              static int n = 0;
+              if(n < 3) { ++n; LOG("CPlantMgr::Render jalan (rumput digambar game)"); }
+              RenderOrig();
+          }
+
+          ON_MOD_LOAD()
+          {
+              logger->SetTag("SGSPlanter");
+              logFile = fopen((std::string(aml->GetAndroidDataPath()) + "/SGSPlanter.log").c_str(), "w");
+              void* game = aml->GetLibHandle("libGTASA.so");
+              if(!game) { LOG("libGTASA tidak ketemu"); return; }
+              uintptr_t a = aml->GetSym(game, "_ZN9CPlantMgr10InitialiseEv");
+              uintptr_t b = aml->GetSym(game, "_ZN9CPlantMgr6UpdateERK7CVector");
+              uintptr_t c = aml->GetSym(game, "_ZN9CPlantMgr6RenderEv");
+              if(a) aml->Hook((void*)a, (void*)Init, (void**)&InitOrig);
+              if(b) aml->Hook((void*)b, (void*)Update, (void**)&UpdateOrig);
+              if(c) aml->Hook((void*)c, (void*)Render, (void**)&RenderOrig);
+              LOG("Plugin dimuat (Initialise=%d Update=%d Render=%d)", a != 0, b != 0, c != 0);
+          }
+          CPP
+
+      - name: Compile 32-bit
+        run: |
+          cd aml
+          CXX=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang++
+          $CXX -shared -fPIC -O2 -std=c++17 -mfloat-abi=softfp -static-libstdc++ -I. \
+            plugin.cpp mod/logger.cpp -llog -ldl -o libSGSPlanter.so
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SGSPlanter
+          path: aml/libSGSPlanter.so
